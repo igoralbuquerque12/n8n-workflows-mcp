@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -488,6 +489,36 @@ for (const [name, args] of [
   assertSentClean();
 }
 await client.close();
+
+// --dotenv is read from the project folder, and variables already set win over the file.
+const project = mkdtempSync(path.join(tmpdir(), "n8n-project-"));
+writeFileSync(path.join(project, ".env.n8n"), `N8N_URL=${n8n.url}
+N8N_API_KEY=test-key
+N8N_ACCESS=read
+`);
+const projectEnv = { CLAUDE_PROJECT_DIR: project, PATH: process.env.PATH ?? "" };
+
+async function writeWithDotenv(extra: Record<string, string>) {
+  const dotenvClient = new Client({ name: "smoke-dotenv", version: "0.0.0" });
+  await dotenvClient.connect(
+    new StdioClientTransport({ command: process.execPath, args: [serverEntry, "--dotenv=.env.n8n"], env: { ...projectEnv, ...extra } }),
+  );
+  const result = await dotenvClient.callTool({ name: "n8n_set_workflow_active", arguments: { id: created.id, active: true } });
+  await dotenvClient.close();
+  return result;
+}
+assert.match(JSON.stringify((await writeWithDotenv({})).content), /read-only/);
+assert.notEqual((await writeWithDotenv({ N8N_ACCESS: "write" })).isError, true);
+
+function startupError(...args: string[]): string {
+  return spawnSync(process.execPath, [serverEntry, ...args], { env: { ...process.env, ...projectEnv }, input: "", encoding: "utf8" }).stderr;
+}
+assert.match(startupError("--dotenv=missing.env"), /Cannot load --dotenv file/);
+assert.match(startupError("--dotenv", ".env.n8n"), /Unknown argument/);
+assert.equal(
+  loadConfig({ ...env, N8N_BACKUP_DIR: ".n8n-backups", CLAUDE_PROJECT_DIR: project }).backupDir,
+  path.join(project, ".n8n-backups"),
+);
 
 n8n.server.close();
 console.log("smoke ok");
