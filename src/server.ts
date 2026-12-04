@@ -2,13 +2,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { loadConfig, type Config } from "./config.js";
+import { loadConfig, loadDotenv, type Config } from "./config.js";
 import type { JsonObject } from "./n8nClient.js";
 import type { PatchOperation } from "./patch.js";
 import { Tools } from "./tools.js";
 
 let config: Config;
 try {
+  loadDotenv(process.argv.slice(2));
   config = loadConfig();
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
